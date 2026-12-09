@@ -123,9 +123,17 @@ def save_clip(folder: Path | str, source: Path | str, number: int) -> Path:
     source = Path(source)
     if number < 1:
         raise ValueError("O número do clipe deve ser 1 ou maior.")
-    plan = shift_plan(folder, number)
-    if plan:
-        _apply_renames(plan)
+    # 1º traz o arquivo novo para a pasta com nome provisório: se ele estiver travado
+    # (ex.: player ainda aberto), falha aqui, ANTES de mexer na numeração dos outros.
+    staging = folder / f".novo-{uuid.uuid4().hex[:8]}{CLIP_EXT}"
+    os.replace(source, staging)
+    try:
+        plan = shift_plan(folder, number)
+        if plan:
+            _apply_renames(plan)
+    except OSError:
+        os.replace(staging, source)  # devolve o clipe para onde estava
+        raise
     target = folder / clip_filename(number)
-    os.replace(source, target)
+    os.replace(staging, target)
     return target
