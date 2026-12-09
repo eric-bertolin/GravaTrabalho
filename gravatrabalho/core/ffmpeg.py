@@ -1,6 +1,10 @@
 """Utilitários para o FFmpeg: localizar o executável, detectar o encoder e consultar vídeos.
 
-Ordem de busca do ``ffmpeg.exe``/``ffprobe.exe``:
+Só o ``ffmpeg.exe`` é necessário (o ``ffprobe.exe`` foi dispensado para o
+executável ficar ~230 MB menor: as informações dos vídeos são lidas do próprio
+cabeçalho que o ffmpeg imprime).
+
+Ordem de busca do ``ffmpeg.exe``:
 1. junto do executável empacotado (PyInstaller → ``_internal/ffmpeg``);
 2. ``vendor/ffmpeg`` dentro do projeto;
 3. variável ``PATH`` do sistema.
@@ -9,7 +13,7 @@ Ordem de busca do ``ffmpeg.exe``/``ffprobe.exe``:
 from __future__ import annotations
 
 import functools
-import json
+import re
 import shutil
 import subprocess
 import sys
@@ -34,7 +38,7 @@ def _candidate_dirs() -> list[Path]:
 
 @functools.cache
 def tool(name: str) -> str:
-    """Caminho completo de ``ffmpeg`` ou ``ffprobe``."""
+    """Caminho completo do ``ffmpeg``."""
     for d in _candidate_dirs():
         exe = d / f"{name}.exe"
         if exe.is_file():
@@ -49,7 +53,7 @@ def tool(name: str) -> str:
 
 
 def run(args: list[str], timeout: float | None = None) -> subprocess.CompletedProcess:
-    """Executa ffmpeg/ffprobe sem abrir janela de console e levanta erro legível."""
+    """Executa o ffmpeg sem abrir janela de console e levanta erro legível."""
     proc = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
                           creationflags=CREATE_NO_WINDOW, timeout=timeout)
     if proc.returncode != 0:
@@ -71,18 +75,45 @@ class MediaInfo:
     has_audio: bool = False
 
 
+_DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+_VIDEO_RE = re.compile(r"Stream #\S+.*?: Video: .*?\b(\d{2,5})x(\d{2,5})\b")
+_AUDIO_RE = re.compile(r"Stream #\S+.*?: Audio: ")
+_OUT_TIME_RE = re.compile(r"out_time_us=(\d+)")
+
+
+def parse_header(text: str) -> MediaInfo:
+    """Extrai duração, tamanho e presença de áudio do texto que ``ffmpeg -i`` imprime."""
+    info = MediaInfo(duration=0.0)
+    m = _DURATION_RE.search(text)
+    if m:
+        h, mnt, sec = m.groups()
+        info.duration = int(h) * 3600 + int(mnt) * 60 + float(sec)
+    v = _VIDEO_RE.search(text)
+    if v:
+        info.width, info.height = int(v.group(1)), int(v.group(2))
+    info.has_audio = bool(_AUDIO_RE.search(text))
+    return info
+
+
 def probe(path: Path | str) -> MediaInfo:
-    out = run([tool("ffprobe"), "-v", "error", "-print_format", "json",
-               "-show_format", "-show_streams", str(path)]).stdout
-    data = json.loads(out)
-    info = MediaInfo(duration=float(data.get("format", {}).get("duration", 0) or 0))
-    for s in data.get("streams", []):
-        if s.get("codec_type") == "video" and not info.width:
-            info.width, info.height = int(s.get("width", 0)), int(s.get("height", 0))
-            if not info.duration and s.get("duration"):
-                info.duration = float(s["duration"])
-        elif s.get("codec_type") == "audio":
-            info.has_audio = True
+    """Informações de um vídeo usando só o ffmpeg."""
+    path = str(path)
+    if not Path(path).is_file():
+        raise FFmpegError(f"Arquivo não encontrado: {path}")
+    # sem arquivo de saída o ffmpeg só imprime o cabeçalho (e sai com código 1, o que é esperado)
+    head = subprocess.run([tool("ffmpeg"), "-hide_banner", "-nostdin", "-i", path],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          creationflags=CREATE_NO_WINDOW)
+    info = parse_header(head.stderr)
+    if not info.width and not info.has_audio:
+        raise FFmpegError(f"Não foi possível ler o vídeo {Path(path).name}.")
+    if info.duration <= 0:
+        # cabeçalho sem duração ("N/A"): lê o arquivo inteiro sem decodificar
+        out = run([tool("ffmpeg"), "-hide_banner", "-nostdin", "-v", "error", "-i", path,
+                   "-map", "0", "-c", "copy", "-f", "null", "-progress", "pipe:1", "-"]).stdout
+        times = _OUT_TIME_RE.findall(out)
+        if times:
+            info.duration = int(times[-1]) / 1e6
     return info
 
 

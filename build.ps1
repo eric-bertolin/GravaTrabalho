@@ -8,9 +8,9 @@ if (-not (Test-Path $py)) {
     & $py -m pip install -r requirements-dev.txt
 }
 
-# 1) FFmpeg: copia ffmpeg.exe e ffprobe.exe do PATH para vendor\ffmpeg
+# 1) FFmpeg: copia ffmpeg.exe do PATH para vendor\ffmpeg (o ffprobe não é necessário)
 New-Item -ItemType Directory -Force vendor\ffmpeg | Out-Null
-foreach ($t in "ffmpeg", "ffprobe") {
+foreach ($t in "ffmpeg") {
     if (-not (Test-Path "vendor\ffmpeg\$t.exe")) {
         $src = (Get-Command $t -ErrorAction SilentlyContinue).Source
         if (-not $src) { throw "$t.exe não encontrado. Instale com: winget install Gyan.FFmpeg" }
@@ -29,7 +29,6 @@ if ($LASTEXITCODE -ne 0) { throw "Testes falharam" }
 & $py -m PyInstaller --noconfirm --clean --windowed --name GravaTrabalho `
     --icon assets\icon.ico `
     --add-binary "vendor\ffmpeg\ffmpeg.exe;ffmpeg" `
-    --add-binary "vendor\ffmpeg\ffprobe.exe;ffmpeg" `
     --collect-data soundcard `
     --hidden-import pynput.mouse._win32 --hidden-import pynput.keyboard._win32 `
     --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets `

@@ -78,7 +78,9 @@ Usa `ctypes` (vem com o Python) para chamar DLLs do Windows diretamente.
 * `best_encoder()` tenta codificar 0,1 s de vídeo preto com cada encoder
   (NVIDIA, Intel, AMD) e usa o primeiro que funcionar; senão x264 (CPU).
   `functools.cache` faz o teste rodar só uma vez.
-* `probe()` lê duração/tamanho/áudio via `ffprobe -print_format json`.
+* `probe()` lê duração/tamanho/áudio do cabeçalho que `ffmpeg -i` imprime
+  (`parse_header`). O `ffprobe` não é usado: isso deixa o `.exe` ~230 MB menor.
+  Se o cabeçalho não tiver duração, o arquivo é lido sem decodificar (`-c copy -f null`).
 
 ### `capture_area.py`
 `resolve(cfg)` transforma "tela inteira / janela / retângulo" em um `Rect`
